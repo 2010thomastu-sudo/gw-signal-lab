@@ -1,6 +1,8 @@
 """GW Signal Lab — exploratory gravitational-wave strain analysis."""
 import io
 import json
+import csv
+import importlib.metadata as md
 import numpy as np
 from scipy import signal
 
@@ -25,7 +27,7 @@ def process(t, strain, fs, low=35, high=350):
     t, strain = np.asarray(t), np.asarray(strain)
     if not (0 < low < high < fs/2):
         raise ValueError("Band must lie strictly below Nyquist.")
-    if len(t) != len(strain) or not np.all(np.isfinite(strain)):
+    if t.ndim != 1 or strain.ndim != 1 or len(t) != len(strain) or len(t) < 2 or not np.all(np.isfinite(t)) or not np.all(np.isfinite(strain)) or not np.allclose(np.diff(t), 1/fs, rtol=1e-5, atol=1e-9):
         raise ValueError("Invalid or non-finite strain.")
     off = strain[(t >= -14) & (t < -2)]
     if off.size < 8*fs:
@@ -44,6 +46,9 @@ def process(t, strain, fs, low=35, high=350):
 
 def lag_scan(t, h, l, fs, center=0.0, width=.6):
     """Pearson r for L1 delayed relative to H1. Positive lag = L1 later."""
+    t,h,l = map(np.asarray,(t,h,l))
+    if t.ndim != 1 or h.shape != t.shape or l.shape != t.shape or not np.all(np.isfinite(h)) or not np.all(np.isfinite(l)) or fs <= 0 or width <= 0:
+        raise ValueError("Invalid correlation input.")
     idx = np.flatnonzero((t >= center-width) & (t < center))
     maxlag = int(.010*fs)
     if len(idx)<10 or idx[0]<maxlag or idx[-1]+maxlag>=len(t):
@@ -54,8 +59,24 @@ def lag_scan(t, h, l, fs, center=0.0, width=.6):
     for k in shifts:
         b = l[idx+k]-np.mean(l[idx+k])
         d = np.linalg.norm(a)*np.linalg.norm(b)
-        r.append(np.dot(a,b)/d if d else 0.)
+        r.append(np.clip(np.dot(a,b)/d,-1,1) if d else 0.)
     return shifts/fs*1000, np.asarray(r)
+
+def parameter_sweep(t,h,l,fs,bands=((35,150),(35,350),(50,250)),widths=(.3,.6,1.0)):
+    """Controlled sensitivity analysis; same data and PSD interval for every trial."""
+    rows=[]
+    for low,high in bands:
+        wh,_,_=process(t,h,fs,low,high)
+        wl,_,_=process(t,l,fs,low,high)
+        for width in widths:
+            lag,r=lag_scan(t,wh,wl,fs,width=width)
+            _,control=lag_scan(t,wh,wl,fs,center=-3,width=width)
+            i=int(np.argmax(np.abs(r)))
+            rows.append({"low_hz":low,"high_hz":high,"window_s":width,
+                         "lag_ms":float(lag[i]),"pearson_r":float(r[i]),
+                         "control_max_abs_r":float(np.max(np.abs(control))),
+                         "at_lag_boundary":bool(i in (0,len(lag)-1))})
+    return rows
 
 def self_test():
     t,h,l,fs = demo()
@@ -80,6 +101,7 @@ def main():
     import matplotlib.pyplot as plt
     st.set_page_config(page_title="GW Signal Lab", page_icon="🌊", layout="wide")
     st.title("GW Signal Lab")
+    st.caption("v0.2 · Reproducible gravitational-wave signal exploration")
     st.caption("Gravitational-wave open-data laboratory · exploratory research, not a detection pipeline")
     @st.cache_data(show_spinner="Downloading GWOSC strain…")
     def real_data():
@@ -125,7 +147,9 @@ def main():
     b.metric("Signed Pearson r",f"{r[best]:+.3f}")
     c.metric("Off-source max |r|",f"{np.max(abs(control)):.3f}")
     st.caption("Lag and correlation are exploratory, dependent on filter and window. The off-source control is not a p-value.")
-    tab1,tab2,tab3,tab4 = st.tabs(["Time series","Noise spectrum","Time–frequency","Correlation"])
+    if best in (0,len(lag)-1):
+        st.warning("Peak lies at the lag-search boundary; the estimate may be constrained by the search range.")
+    tab1,tab2,tab3,tab4,tab5 = st.tabs(["Time series","Noise spectrum","Time–frequency","Correlation","Sensitivity study"])
     def show(fig):
         fig.tight_layout()
         st.pyplot(fig)
@@ -177,8 +201,34 @@ def main():
         ax.set(xlabel="L1−H1 lag (ms)",ylabel="Pearson r",ylim=(-1,1))
         ax.legend()
         st.download_button("Save correlation PNG",show(fig),"correlation.png","image/png")
+    with tab5:
+        st.subheader("Parameter sensitivity")
+        st.write("Compare three frequency bands and three time windows on the same strain. These nine trials quantify sensitivity to analysis choices, not statistical confidence.")
+        @st.cache_data(show_spinner="Running nine controlled experiments…")
+        def cached_sweep(t,h,l,fs):
+            return parameter_sweep(t,h,l,fs)
+        if st.checkbox("Run parameter sweep",key="run_sweep"):
+            rows=cached_sweep(t,h,l,fs)
+            st.dataframe(rows,hide_index=True,use_container_width=True)
+            fig,ax=plt.subplots(figsize=(8,4))
+            for a,b in sorted({(x["low_hz"],x["high_hz"]) for x in rows}):
+                subset=[x for x in rows if (x["low_hz"],x["high_hz"])==(a,b)]
+                ax.plot([x["window_s"] for x in subset],[x["lag_ms"] for x in subset],marker="o",label=f"{a}–{b} Hz")
+            ax.set(xlabel="Window duration (s)",ylabel="Best lag (ms)")
+            ax.legend()
+            ax.grid(alpha=.2)
+            show(fig)
+            out=io.StringIO()
+            writer=csv.DictWriter(out,fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+            st.download_button("Export sweep CSV",out.getvalue(),"sensitivity.csv","text/csv")
     st.subheader("Export reproducible experiment")
     metadata={"dataset":mode,"reference_gps":GPS if mode.startswith("GW") else None,"sample_rate_hz":fs,"bandpass_hz":[low,high],"off_source_psd_s":[-14,-2],"correlation_window_s":[-width,0],"control_window_s":[-3-width,-3],"lag_ms":float(lag[best]),"pearson_r":float(r[best]),"synthetic_seed":int(seed) if mode.startswith("Synthetic") else None,"method":"median Welch PSD; tapered FFT whitening; Butterworth zero-phase filter","warning":"Exploratory only; no calibrated SNR, false alarm probability or parameter inference."}
+    metadata["software_versions"]={p:md.version(p) for p in ("numpy","scipy","matplotlib","streamlit","gwpy")}
+    metadata["analysis_version"]="0.2"
+    metadata["detectors"]=["H1","L1"]
+    metadata["peak_at_lag_boundary"]=bool(best in (0,len(lag)-1))
     buf=io.StringIO()
     np.savetxt(buf,np.column_stack((t,h,l,wh,wl)),delimiter=",",header="relative_seconds,H1_strain,L1_strain,H1_processed,L1_processed",comments="")
     st.download_button("Download strain and processed CSV",buf.getvalue(),"strain.csv","text/csv")
