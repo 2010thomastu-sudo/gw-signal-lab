@@ -38,7 +38,7 @@ Correlation compares H1(t) with L1(t + lag), after removing the respective means
 
 ## Validation and limitations
 
-The core synthetic analysis was exercised locally with seed 42: recovered lag +7.080078125 ms from a +7 ms injection, signed correlation approximately −0.8554. The application includes a regression self-test. The full Streamlit interface and live GWOSC download have not been end-to-end verified in the development environment.
+The synthetic validation uses seed 42 and a known +7 ms injected delay. Run the regression tests to verify recovery on your installed environment. No real-data result is asserted here. The Streamlit interface and live GWOSC download still require end-to-end verification.
 
 This is a student research prototype examining an already known event, not an independent discovery pipeline. Detector data-quality flags and calibration uncertainty have not been assessed. No template-bank matched filtering, calibrated SNR, false-alarm rate, parameter estimation or astrophysical inference is implemented. The peak lag is not an uncertainty interval or sky localization. Dependency versions are bounded but not fully locked; record actual installed versions with `python -m pip freeze`.
 
@@ -50,3 +50,7 @@ This is a student research prototype examining an already known event, not an in
 - SciPy signal processing: https://docs.scipy.org/doc/scipy/reference/signal.html
 
 Public strain data are retrieved at runtime, not redistributed. Follow GWOSC data-use and acknowledgement guidance when reporting results. This prototype was developed with AI coding assistance; independently verify the analysis and document your own experimental work before academic submission.
+
+## Version 0.2: parameter sensitivity
+
+The sensitivity tab holds the strain segment and PSD interval fixed while varying three frequency bands and three correlation windows. Export all nine trials; peaks at a search boundary are flagged. The spread of lag estimates describes sensitivity to analysis settings, not a statistical confidence interval. JSON exports record dependency versions and analysis version. See [the experimental protocol](docs/EXPERIMENT.md).
