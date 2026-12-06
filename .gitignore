@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.streamlit/secrets.toml
+strain.csv
+sensitivity.csv
+experiment.json
+waveforms.png
+asd.png
+spectrogram.png
+correlation.png
